@@ -1,4 +1,5 @@
 import os
+import re
 import json
 from datetime import datetime
 from datetime import timezone
@@ -6,7 +7,6 @@ from datetime import timedelta
 from collections import OrderedDict
 
 import requests
-from bs4 import BeautifulSoup
 
 
 def get_utc8now():
@@ -30,28 +30,36 @@ def save_as_json(filename, records):
 
 
 def crawl_baidu_top(board='realtime'):
-    response = requests.get('https://top.baidu.com/board?tab={}'.format(board))
-    soup = BeautifulSoup(response.text, 'html.parser')
-    record_tags = soup.find_all('div', {'class': 'category-wrap_iQLoo'})
+    response = requests.get(
+        'https://top.baidu.com/board?tab={}'.format(board), timeout=30
+    )
+    response.raise_for_status()
+    match = re.search(r'<!--s-data:(.*?)-->', response.text, re.S)
+    if match is None:
+        return [], []
+    data = json.loads(match.group(1))
     titles, hot_indices = [], []
-    for item in record_tags:
-        title_tag = item.find('div', {'class': 'c-single-text-ellipsis'})
-        hot_index_tag = item.find('div', {'class': 'hot-index_1Bl1a'})
-        if (title_tag is not None) and (hot_index_tag is not None):
-            titles.append(title_tag.text.strip())
-            hot_indices.append(hot_index_tag.text.strip())
+    for card in data.get('data', {}).get('cards', []):
+        for item in card.get('content') or []:
+            title = item.get('word')
+            hot_index = item.get('hotScore')
+            if title and hot_index:
+                titles.append(title.strip())
+                hot_indices.append(str(hot_index))
     return titles, hot_indices
 
 
 if __name__ == '__main__':
+    titles, hot_indices = crawl_baidu_top()
+    records = list(zip(titles, hot_indices))
+    if not records:
+        raise SystemExit('No records crawled from top.baidu.com, aborting.')
+
     now = get_utc8now()
     year_str = now.strftime('%Y')
     date_str = now.strftime('%Y%m%d')
     os.makedirs(year_str, exist_ok=True)
     filename = os.path.join(year_str, '{} 百度实时热点.json'.format(date_str))
-    
-    titles, hot_indices = crawl_baidu_top()
-    records = list(zip(titles, hot_indices))
     save_as_json(filename, records)
-    
+
     
